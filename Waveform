@@ -1,0 +1,119 @@
+clc; clear; close all;
+
+%% ================================
+% Parameters (7 MHz OFDM like your figure)
+%% ================================
+Nrb = 52;                 % 52 RB ≈ 7 MHz bandwidth
+Nsc = 12*Nrb;             % Subcarriers
+SCS = 30e3;               % Subcarrier spacing
+Nfft = 2048;              % FFT size
+Nsym = 14;                % OFDM symbols
+cp_len = Nfft/8;          % Cyclic prefix
+fs = Nfft*SCS;            % Sampling rate
+
+%% ================================
+% QPSK Data
+%% ================================
+data = (randi([0 1],Nsc*Nsym,1)*2-1) + ...
+       1i*(randi([0 1],Nsc*Nsym,1)*2-1);
+grid = reshape(data, Nsc, Nsym);
+
+%% ================================
+% OFDM Modulation
+%% ================================
+tx = [];
+for n = 1:Nsym
+    freq = zeros(Nfft,1);
+    start = (Nfft/2 - Nsc/2)+1;
+    freq(start:start+Nsc-1) = grid(:,n);
+
+    t = ifft(ifftshift(freq));
+    cp = t(end-cp_len+1:end);
+    tx = [tx; cp; t];
+end
+
+%% ==============================================================
+% FIGURE 1 — Spectrum Analyzer Output (Your screenshot style)
+%% ==============================================================
+spectrum = dsp.SpectrumAnalyzer( ...
+    'SampleRate', fs, ...
+    'ShowLegend', false, ...
+    'SpectrumType', 'Power', ...
+    'PlotAsTwoSidedSpectrum', true, ...
+    'FrequencySpan','Span-and-center-frequency', ...
+    'Span', 14e6, ...
+    'CenterFrequency', 0, ...
+    'YLimits',[-70 0], ...
+    'Title','Spectrum Analyzer', ...
+    'ChannelNames',{'5G NR-like OFDM'});
+
+spectrum(tx);
+
+%% ================================
+% FIGURE 2 — Magnitude
+%% ================================
+figure;
+plot(abs(tx));
+title('Time-Domain Magnitude of Waveform');
+xlabel('Samples'); ylabel('Magnitude'); grid on;
+
+%% ================================
+% FIGURE 3 — Spectrogram
+%% ================================
+figure;
+spectrogram(tx, 512, 450, 1024, fs, 'yaxis');
+title('Spectrogram of 5G NR-like OFDM Waveform');
+colorbar;
+
+%% ================================================================
+% ADDITION: SNR vs EVM + Constellation
+%% ================================================================
+snrList = 0:5:30;        % SNR sweep (dB)
+EVMvals = zeros(length(snrList),1);
+
+refSym = data;           % Reference QPSK symbols (ideal)
+
+for k = 1:length(snrList)
+    snr = snrList(k);
+
+    % Add AWGN
+    rx = awgn(tx, snr, 'measured');
+
+    % Remove CP & perform FFT to get received QPSK symbols
+    rxSymsAll = [];
+    idx = 1;
+    for ns = 1:Nsym
+        segment = rx(idx+cp_len : idx+cp_len+Nfft-1);
+        idx = idx + (Nfft + cp_len);
+
+        f = fftshift(fft(segment));
+        start = (Nfft/2 - Nsc/2)+1;
+        rxSym = f(start:start+Nsc-1);
+        rxSymsAll = [rxSymsAll; rxSym];
+    end
+
+    % -------------------------
+    % EVM Calculation
+    % -------------------------
+    err = rxSymsAll - refSym;
+    EVMvals(k) = sqrt(mean(abs(err).^2) / mean(abs(refSym).^2)) * 100;
+
+    if snr == 20
+        % CONSTELLATION AT SNR=20dB
+        figure;
+        plot(real(rxSymsAll), imag(rxSymsAll), 'o');
+        grid on;
+        title('Constellation Diagram (SNR = 20 dB)');
+        xlabel('In-Phase'); ylabel('Quadrature');
+    end
+end
+
+%% ========================================
+% FIGURE — SNR vs EVM
+%% ========================================
+figure;
+plot(snrList, EVMvals, '-o','LineWidth',1.5);
+grid on;
+title('EVM vs SNR');
+xlabel('SNR (dB)');
+ylabel('EVM (%)');
